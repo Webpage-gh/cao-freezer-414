@@ -1,33 +1,32 @@
-# CAO "接活" 可行性分析 — cgroup v1 桥接 vs 内核 v2 backport
+## CAO "接活" 可行性分析 — cgroup v1 桥接 vs 内核 v2 backport
 
-日期：2026-08-05 · 设备：everpal (MT6833/Dimensity 700) · 内核 4.14.356-openela-rc1 · LineageOS 23 (Android 16, API 36)
+日期：2026-08-05 · 设备：evergo (MT6833/Dimensity 810) · 内核 4.14.356-openela-rc1 · LineageOS 23 (Android 16, API 36)
 
 ## 一、设备与构建事实（全部实测）
 
 ### 内核
 | 项目 | 结果 |
 |---|---|
-| 运行内核 | `4.14.356-openela-rc1`（用户自编译，2026-07-16），binder 走 binderfs |
-| ROM 原厂内核 | `4.14.356-openela-rc1-Canary-ga1d7b761a1a7`（开发者 2025-10-23，从 payload.bin 提取验证） |
+| 运行内核 | `4.14.356-openela-rc1`（自编译，2026-07-16），binder 走 binderfs |
 | v2 控制器 | 仅 `memory`（`cgroup.controllers`）→ **无 v2 freezer** |
 | v1 freezer | `CONFIG_CGROUP_FREEZER=y`，`/proc/cgroups` 显示 enabled，**未挂载**（hierarchy 0） |
 | ROM 内核 freezer | 标准 v1（字符串 `FROZEN/THAWED/FREEZING` + `state/self_freezing/parent_freezing` 齐全），**无 `cgroup.freeze` 字符串 → 开发者没有 backport v2 freezer** |
 | PSI | `CONFIG_PSI=y` |
 | 进程回收 | `CONFIG_PROCESS_RECLAIM`（`mm/Kconfig:783`，`fs/proc/base.c:3034`），`/proc/1/reclaim` 存在 → **compaction 的内核接口可用** |
-| 本地源码 | `/home/webpage/kernel_xiaomi_mt6833` = 4.14.356-openela-rc1，`kernel/cgroup/` 为干净上游布局（无 MTK 改动文件），`everpal_defconfig` 存在 |
+| 本地源码 | `kernel_xiaomi_mt6833` = 4.14.356-openela-rc1，`kernel/cgroup/` 为干净上游布局（无 MTK 改动文件），`everpal_defconfig` 存在 |
 
 ### cgroup 布局（hybrid）
 - v2: `/sys/fs/cgroup`（仅 memory），应用在 `0::/apps/uid_<uid>/pid_<pid>`（有 uid/pid 目录结构！）
 - v1: `/dev/cpuctl`(cpu)、`/dev/cpuset`(cpuset,noprefix,cpuset_v2_mode)、`/dev/stune`(schedtune)、`/dev/blkio`
 - 应用 cgroup 归属：`4:schedtune:/top-app 3:cpuset:/restricted 2:cpu:/ 1:blkio:/ 0::/apps/uid_10122/pid_2451`
 
-### framework（从设备 services.jar 反编译，开发者深度修改过 CAO）
+### framework（从设备 services.jar 反编译，[开发者](https://github.com/Sushrut1101)深度修改过 CAO）
 - `cgroups.json`：**Cgroups2 里声明了 `freezer` 控制器（Path "."）**，但内核提供不了 → libprocessgroup 的 `FreezerState` 属性路径（`/sys/fs/cgroup/apps/uid_*/pid_*/cgroup.freeze`）不存在
 - `Freezer.java`：封装 `nativeIsFreezerSupported()` / `nativeFreezeBinder()`（binder ioctl）/ `Process.setProcessFrozen`（cgroup）
 - CAO 启用条件（`CachedAppOptimizer.updateUseFreezer`，行 612）：`mUseFreezer = mFreezer.isFreezerSupported()` → **native 检查失败 → `use_freezer=false`（dumpsys 实测）**
 - 冻结流程：binder freeze（`freezeBinder`）+ cgroup freeze（`setProcessFrozen`），cgroup 抛异常则冻结失败
-- **compaction 链式依赖冻结**：`onProcessFrozen`（行 1039）→ `compactApp(FULL, APP)` → 只有冻结成功才会压缩 → 冻结禁用 → 永不压缩（与 ZRAM 3-26% 观测一致）
-- OomAdjuster 冻结调度：`updateAppFreezeStateLSP`（行 5603 起），全部被 `useFreezer()` 门控
+- **compaction 链式依赖冻结**：`onProcessFrozen`→ `compactApp(FULL, APP)` → 只有冻结成功才会压缩 → 冻结禁用 → 永不压缩（与 ZRAM 3-26% 观测一致）
+- OomAdjuster 冻结调度：`updateAppFreezeStateLSP`，全部被 `useFreezer()` 门控
 - 有 binder-freeze 全套配置（`freeze_binder_*` DeviceConfig 键）——开发者预期 binder 冻结可用，只差 cgroup 侧
 - lmkd（/system/bin/lmkd，Android 36 ELF，实测字符串）：**无任何 frozen/freezer 感知**——纯 oom_score_adj/PSI 判定，冻结不提供 LMKD 保护
 
@@ -45,11 +44,11 @@
 
 ### 路线 A：内核 backport cgroup v2 freezer（推荐）
 - **内容**：4.19 的 v2 freezer（`kernel/cgroup/freezer.c` 重写 ~500 行 + `cgroup.c` 加 `cgroup.freeze` base file ~100 行 + `include/linux/cgroup.h`），CAF 4.14 内核（sdm660/sdm845 等）早已移植，有成熟补丁可参考
-- **条件完全具备**：用户自编译内核（openela-rc1 就是自己编的）、`kernel/cgroup/` 无 MTK 冲突、CONFIG_CGROUP_FREEZER 已开、CONFIG_PROCESS_RECLAIM 已开
-- **效果**：零框架改动，全套原生恢复——cgroups.json 已声明 freezer 于 Cgroups2（ROM 开发者按 v2 预期构建的！），内核一提供，`isFreezerSupported()` 自动为 true，冻结 + compaction + uid 冻结全部激活，binder 冻结协同正常，SELinux 无新问题
+- **条件完全具备**：存在开源内核、`kernel/cgroup/` 无 MTK 冲突、CONFIG_CGROUP_FREEZER 已开、CONFIG_PROCESS_RECLAIM 已开
+- **效果**：零框架改动，全套原生恢复——cgroups.json 已声明 freezer 于 Cgroups2（ROM 开发者按 v2 预期构建），内核一提供，`isFreezerSupported()` 自动为 true，冻结 + compaction + uid 冻结全部激活，binder 冻结协同正常，SELinux 无新问题
 - **工作量**：1-2 天（含编译）；风险中等（核心 cgroup 改动，但特性成熟、范围封闭）
 
-### 路线 B：用户态 v1 桥接（用户原方案，可行但结构性更弱）
+### 路线 B：用户态 v1 桥接（可行但结构性更弱）
 - **可行**：v1 freezer 模块可挂载（内核已支持）；CAO 的 cgroup 侧只有 `Process.setProcessFrozen` 一个 Java 入口，可被 LSPosed hook
 - **需要**：① hook `Freezer.isFreezerSupported()` → true；② hook `Process.setProcessFrozen(pid, uid, frozen)` → 改写 `/dev/freezer/frozen|cgroup.procs`（FROZEN）或 `unfrozen`（THAWED）；③ SELinux 放行 system_server 写 /dev/freezer（magiskpolicy）；④ 处理 `freezeCgroupUid` JNI（v2-only，若被调用需同样 hook）
 - **结构性弱点**：
@@ -62,7 +61,7 @@
 
 **走路线 A**。理由：
 1. ROM 的 cgroups.json 已按 v2 预期配置 → 内核补齐后零框架改动全链路激活
-2. 用户本来就维护自编译内核（openela-rc1），backport 是顺势而为
+2. 维护自编译内核（openela-rc1），backport 是顺势而为
 3. v1 桥接无法解决 lmkd 冻结盲的问题，冻结的"保命"效果打折，只能拿回 CPU/电池/压缩收益
 
 路线 B 保留为"不想碰内核"时的备胎。
