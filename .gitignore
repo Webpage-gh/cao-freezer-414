@@ -1,0 +1,8 @@
+# FreezerBridge 构建产物
+FreezerBridge/out/
+FreezerBridge/keystore.jks
+FreezerBridge/libs/
+
+# 调试材料
+*.zip
+*.apk
