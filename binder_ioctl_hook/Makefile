@@ -1,3 +1,17 @@
+# binder_ioctl_hook KPM 构建
+#
+# 前置：KernelPatch KPM SDK（kpmodule.h/kputils.h 等），默认在 ../KernelPatch
+#   （lzghzr/APatch_kpm 仓库的 KernelPatch 子模块，或 bmax121/KernelPatch 检出）
+#
+# ⚠️ 必须用 clang 构建！aarch64 GCC 会生成 MOVW_UABS 重定位（type 261），
+#    KPM 加载器报 "overflow in relocation type 261" 导致加载失败。
+#    clang 生成 ADRP/ADD 等加载器支持的重定位。
+#
+# 用法：
+#   make CC="clang --target=aarch64-linux-gnu"
+#   # 或设置 NDK 环境后直接 make（NDK 自带 aarch64-linux-android31-clang）
+#   # 或：make TARGET_COMPILE=aarch64-linux-gnu-  (⚠️ 此分支使用 gcc，不推荐)
+
 MYKPM_VERSION := 1.0
 
 ifndef KP_DIR
@@ -18,6 +32,7 @@ else ifdef ANDROID_NDK
 endif
 
 ifdef TARGET_COMPILE
+    # ⚠️ TARGET_COMPILE 分支使用 gcc，可能生成不兼容重定位；优先用 CC=clang
     CC := $(TARGET_COMPILE)gcc
     LD := $(TARGET_COMPILE)ld
 else ifdef NDK_PATH
@@ -31,6 +46,12 @@ INCLUDE_DIRS := . include patch/include linux/include linux/arch/arm64/include l
 
 INCLUDE_FLAGS := $(foreach dir,$(INCLUDE_DIRS),-I$(KP_DIR)/kernel/$(dir))
 
+# SDK 存在性检查（找不到时给出明确指引）
+$(if $(wildcard $(KP_DIR)/kernel/include/kpmodule.h),,\
+  $(error KernelPatch KPM SDK 未找到于 $(KP_DIR)。请先获取 SDK 或设置 KP_DIR：\
+    git clone https://github.com/lzghzr/APatch_kpm --recurse-submodules \
+    后将本目录放入其下，或 make KP_DIR=/path/to/KernelPatch))
+
 objs := binder_ioctl_hook.c
 
 all: base
@@ -42,10 +63,10 @@ debug: MYKPM_VER := _d
 debug: binder_ioctl_hook_$(MYKPM_VERSION)_debug.kpm
 
 binder_ioctl_hook_$(MYKPM_VERSION).kpm: ${objs}
-	${CC} $(CFLAGS) $(CFLAG) $(INCLUDE_FLAGS) $^ -r -o $@
+	${CC} $(CFLAGS) $(INCLUDE_FLAGS) $^ -r -o $@
 
 binder_ioctl_hook_$(MYKPM_VERSION)_debug.kpm: ${objs}
-	${CC} $(CFLAGS) $(CFLAG) $(INCLUDE_FLAGS) $^ -r -o $@
+	${CC} $(CFLAGS) $(INCLUDE_FLAGS) $^ -r -o $@
 
 .PHONY: clean
 clean:

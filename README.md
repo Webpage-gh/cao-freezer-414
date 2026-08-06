@@ -30,8 +30,11 @@ hook 内核 `binder_ioctl`，伪造两个缺失的 ioctl：
 **构建**（不能用 aarch64 GCC——其 MOVW_UABS 重定位 type 261 会导致 KPM 加载器报 overflow）：
 
 ```bash
+# 先准备 KernelPatch KPM SDK（提供 kpmodule.h/kputils.h 等头文件）：
+git clone https://github.com/lzghzr/APatch_kpm --recurse-submodules
+# 将本仓库的 binder_ioctl_hook/ 放入 APatch_kpm/ 下，或显式指定 SDK 路径：
 cd binder_ioctl_hook
-make CC="clang --target=aarch64-linux-gnu"
+make CC="clang --target=aarch64-linux-gnu" KP_DIR=/path/to/KernelPatch
 ```
 
 **安装**：KPatch Next 运行时加载，或放入 `/data/adb/kp-next/kpm/` 开机自动加载。

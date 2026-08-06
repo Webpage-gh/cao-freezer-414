@@ -32,7 +32,29 @@
 #define _IOW(type, nr, size) _IOC(_IOC_WRITE, (type), (nr), (sizeof(size)))
 #include <kpmodule.h>
 #include <kputils.h>
-#include "../kpm_utils.h"
+#include <hook.h>
+
+/* ---- 以下宏摘自 lzghzr/APatch_kpm 的 kpm_utils.h（GPL-2.0），内联以保持模块自包含 ---- */
+#define lookup_name(func)                                  \
+  func = (typeof(func))kallsyms_lookup_name(#func);        \
+  pr_info("kernel function %s addr: %llx\n", #func, func); \
+  if (!func)                                               \
+    return -21;
+
+#define hook_func(func, argv, before, after, udata)                         \
+  if (!func)                                                                \
+    return -22;                                                             \
+  hook_err_t hook_err_##func = hook_wrap(func, argv, before, after, udata); \
+  if (hook_err_##func) {                                                    \
+    pr_err("hook %s error: %d\n", #func, hook_err_##func);                  \
+    return -23;                                                             \
+  } else {                                                                  \
+    pr_info("hook %s success\n", #func);                                    \
+  }
+
+#define unhook_func(func)            \
+  if (func && !is_bad_address(func)) \
+    unhook(func);
 
 KPM_NAME("binder_ioctl_hook");
 KPM_VERSION("1.0");
