@@ -3,6 +3,10 @@ FreezerBridge/out/
 FreezerBridge/keystore.jks
 FreezerBridge/libs/
 
+# binder_ioctl_hook 构建产物
+binder_ioctl_hook/*.kpm
+binder_ioctl_hook/*.d
+
 # 调试材料
 *.zip
 *.apk
