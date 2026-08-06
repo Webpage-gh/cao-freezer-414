@@ -1,7 +1,6 @@
-# CAO Freezer 414 — 在 kernel 4.14 上激活 Android 16 的 CachedAppOptimizer
-
+# CAO Freezer 414
 在缺少 cgroup v2 freezer 与 binder freeze 补丁的 4.14 内核（如 MT6833 / openela 系）上，恢复
-Android 16 (LineageOS 23) 的 CAO 冻结与内存压缩能力，解决"后台应用被频繁杀死"问题。
+Android 16 (LineageOS 23) 的 CachedAppOptimizer(CAO) 冻结与内存压缩能力，解决"后台应用被频繁杀死"问题。
 
 **实测效果**（运行 4.9 小时）：ZRAM 利用率 3-26% → 48%，`Apps frozen: 60+`，误杀归零，无 ANR。
 
@@ -37,7 +36,7 @@ cd binder_ioctl_hook
 make CC="clang --target=aarch64-linux-gnu" KP_DIR=/path/to/KernelPatch
 ```
 
-**安装**：KPatch Next 运行时加载，或放入 `/data/adb/kp-next/kpm/` 开机自动加载。
+**安装**：使用APatch刷入，或者在基于KernelSU的管理器使用[KPatch-Next-Module](https://github.com/KernelSU-Next/KPatch-Next-Module)
 
 ### 2. `FreezerBridge/` — LSPosed 模块 · Apache-2.0
 
@@ -61,13 +60,12 @@ cd FreezerBridge
 ./build.sh          # 产物 out/FreezerBridge.apk（Xposed API 桩类只编译不打包）
 ```
 
-**安装**：`adb install` → LSPosed 管理器启用 → 作用域勾选"系统框架" → 重启 →
-`adb shell settings put global cached_apps_freezer enabled`
+**安装**：`adb install` → LSPosed 管理器启用 → 作用域勾选"系统框架" → 重启
 
 ### 3. 可选内核配置：`CONFIG_KALLSYMS_BASE_RELATIVE=y`
 
 kptools（KernelPatch 打补丁工具）对 openela 4.14 的 kallsyms 绝对地址表解析失败（重定位
-mismatch 污染），开启相对偏移编码后 kptools 走成熟路径。运行时无影响，仅为工具链兼容。
+mismatch 污染）可造成APatch安装失败，开启相对偏移编码后 kptools 走成熟路径。运行时无影响，仅为工具链兼容。
 
 ## 调试历程与洞见
 
@@ -80,7 +78,7 @@ mismatch 污染），开启相对偏移编码后 kptools 走成熟路径。运�
 - binder 冻结被伪造 → 无真实 binder 层冻结，同步调用冻结中的缓存进程有理论 ANR 风险
   （实测未出现；CAO 按需解冻 + binder 超时兜底）
 - lmkd 无冻结感知（此构建）→ 极端内存压力下 lmkd 仍可能按 oom_adj 杀冻结进程
-- 终极正解是内核 backport cgroup v2 freezer（主线 commit `76f969e8`），可让 LSPosed 模块退役
+- 终极正解是内核 backport cgroup v2 freezer，可让 LSPosed 模块退役
 
 ## 许可
 
